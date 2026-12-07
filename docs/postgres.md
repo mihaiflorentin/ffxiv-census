@@ -83,6 +83,10 @@ func (d *Driver) initialise(ctx context.Context) error {
 
 No separate migration step is needed. The schema is always current when the process starts.
 
+### Server boot without a database
+
+The web server (`server --start`) wires its UI statistics and API services once, at boot. If it started without a database those services would stay disabled, and every page would answer 503 "Statistics are being prepared" until the next restart. So the server waits for the database instead: it retries the driver every 2 seconds for up to 2 minutes, logging `server.boot` warnings, and exits with an error if PostgreSQL never comes up so Kubernetes restarts it. A boot that reaches the database but waits on the migration lock (below) is not cut short by this limit. `TestWaitForDatabase` covers the retry and the give-up.
+
 ### Concurrent boots
 
 Several pods (server, consumers, publishers) boot at once after a deploy, and each runs `goose.Up()`. Every migration run holds a PostgreSQL session advisory lock (`postgres.MigrationLockID`, goose's default id) through goose's `WithSessionLocker`, so the runs serialise at the database: the first applies the pending migrations, the others wait and then find nothing left to apply. A waiting boot retries every 5 seconds for up to 30 minutes before giving up, long enough for a concurrent index build on the full `characters` table. `TestMigrateUpWaitsForTheDatabaseMigrationLock` holds the lock from another session and checks that migrating waits for it.
